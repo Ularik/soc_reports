@@ -1,5 +1,6 @@
 import json
 import logging
+from urllib.error import HTTPError
 
 import requests
 from django.conf import settings
@@ -18,12 +19,15 @@ def send_report_pdf(report, filename, pdf):
         return False
 
     pdf.seek(0)
+
+    if not report.organization:
+        raise Exception("Организация обязательна")
+
     body = {
         'username': report.user.username if report.user else '',
-        'organization': report.organization.name_ru if report.organization else '',
+        'organization': report.organization.name_en,
         'name': report.attack_type,
     }
-
     try:
         login_response = requests.post(
             f'{settings.CERT_GOV_API_URL}/api/token/pair',
