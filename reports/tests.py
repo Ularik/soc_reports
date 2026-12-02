@@ -7,7 +7,7 @@ from django.test import SimpleTestCase, TestCase
 from django.utils import timezone
 from django.urls import reverse
 
-from .models import Report
+from .models import Organization, Report
 from .forms import ReportsForm
 from .services import analytics
 from .services.pdf import build_report_pdf
@@ -126,3 +126,57 @@ class SameIpTodayTests(TestCase):
     def test_invalid_ip_returns_400(self):
         response = self.client.get(self.url, {'ip': 'not-an-ip'})
         self.assertEqual(response.status_code, 400)
+
+
+class StaticReportTests(TestCase):
+    def setUp(self):
+        self.user = get_user_model().objects.create_user(username='analyst', password='x')
+        self.client.force_login(self.user)
+        self.url = reverse('reports:static_reports')
+        org = Organization.objects.create(name_en='ADM', name_ru='УДП')
+        Report.objects.create(
+            user=self.user, organization=org, detection_date=timezone.now(), source_ip='1.2.3.4',
+            destination_ip='10.0.0.1', detection_tool='WAF', short_description='x',
+            risk_assessment='Высокая',
+        )
+
+    def test_without_dates_returns_todays_stats_without_file(self):
+        response = self.client.get(self.url)
+
+        self.assertEqual(response.status_code, 200)
+        data = response.json()
+        self.assertNotIn('file', data)
+        self.assertEqual(data['reports']['analyst'], {'ADM': {'Высокая': 1}})
+
+    def test_date_only_end_includes_the_whole_day(self):
+        today = timezone.localdate().isoformat()
+        response = self.client.get(self.url, {'start': today, 'end': today})
+        self.assertIn('analyst', response.json()['reports'])
+
+    def test_download_adds_xlsx_file(self):
+        response = self.client.get(self.url, {'download': '1'})
+        self.assertEqual(response.json()['file']['filename'], 'report_kcokb.xlsx')
+
+    def test_invalid_date_returns_400(self):
+        response = self.client.get(self.url, {'start': 'bad'})
+        self.assertEqual(response.status_code, 400)
+
+
+class StatReportXlsxTests(TestCase):
+    def test_all_departments_are_written_to_their_columns(self):
+        from openpyxl import load_workbook
+        from .services.stat_report import create_stat_report
+
+        user = get_user_model().objects.create_user(username='analyst', password='x')
+        data = {'analyst': {
+            'GP': {'Критическая': 1, 'Высокая': 2, 'Низкая': 3},
+            'MID': {'Средняя': 4},
+            'ADM': {'Высокая': 5},
+        }}
+        today = timezone.now()
+        ws = load_workbook(create_stat_report(data, start=today, end=today))['Лист1']
+
+        row = 7  # первая строка сотрудников
+        self.assertEqual(ws[f'B{row}'].value, user.username)
+        self.assertEqual([ws[f'{c}{row}'].value for c in 'DEFGHIJKLMNO'],
+                         [0, 0, 0, 0, 0, 0, 3, 3, 0, 4, 5, 0])

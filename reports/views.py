@@ -208,7 +208,8 @@ def export_monthly_reports(request):
 
 @login_required
 def analytics_view(request):
-    return render(request, 'reports/analytics.html', {})
+    today = timezone.localdate().isoformat()
+    return render(request, 'reports/analytics.html', {'start': today, 'end': today})
 
 
 @login_required
@@ -297,20 +298,19 @@ def get_ip_count(request):
 
 @login_required
 def get_static_analytic_file(request):
+    """Статистика по сотрудникам за период; с ?download=1 — ещё и xlsx-файл (base64)."""
     try:
-        start = datetime.fromisoformat(request.GET['start'])
-        end = datetime.fromisoformat(request.GET['end'])
-    except (KeyError, ValueError):
-        return HttpResponseBadRequest('Необходимы параметры start и end в формате ISO')
+        start, end = analytics.parse_period(request.GET.get('start'), request.GET.get('end'))
+    except ValueError:
+        return HttpResponseBadRequest(BAD_PERIOD_MESSAGE)
 
     reports = analytics.stats_by_user(start, end)
-    output = create_stat_report(reports, start=start, end=end)
-
-    return JsonResponse({
-        'reports': reports,
-        'file': {
+    data = {'reports': reports}
+    if request.GET.get('download'):
+        output = create_stat_report(reports, start=start, end=end)
+        data['file'] = {
             'filename': 'report_kcokb.xlsx',
             'content': base64.b64encode(output.getvalue()).decode('utf-8'),
             'content_type': XLSX_CONTENT_TYPE,
-        },
-    })
+        }
+    return JsonResponse(data)

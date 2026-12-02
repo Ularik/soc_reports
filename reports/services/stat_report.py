@@ -10,6 +10,17 @@ from user.models import CustomUser
 TEMPLATE_PATH = settings.BASE_DIR / 'reports' / 'stat_rep_template' / 'pattern.xlsx'
 
 
+# Organization.name_en -> столбцы (Н = Критическая+Высокая, М = Средняя+Низкая)
+ORG_COLUMNS = {
+    'FIN': ('D', 'E'),   # МФ
+    'GTS': ('F', 'G'),   # ГТС
+    'GNS': ('H', 'I'),   # ГНС
+    'GP': ('J', 'K'),    # ГП "Инфоком"
+    'MID': ('L', 'M'),   # МИД
+    'ADM': ('N', 'O'),   # УДП КР
+}
+
+
 def create_stat_report(data, start, end):
     workbook = load_workbook(TEMPLATE_PATH)
     ws = workbook['Лист1']  # Указываем имя листа
@@ -22,6 +33,13 @@ def create_stat_report(data, start, end):
                 f'{start_day}.{start_month}.{year} по {end_day}.{end_month}.{year}')
 
     users = CustomUser.objects.all()
+
+    # В шаблоне столбцы ГП "Инфоком" и МИД объединены с текстовыми пометками —
+    # убираем их, чтобы записать количество отчётов.
+    for merged in ('J7:K10', 'L7:M10'):
+        if merged in {str(rng) for rng in ws.merged_cells.ranges}:
+            ws.unmerge_cells(merged)
+            ws[merged.split(':')[0]] = None
 
     start_row = 6  # внутри excel начинаем заполнять поля с 6 строки
 
@@ -40,29 +58,19 @@ def create_stat_report(data, start, end):
         ws['A' + str(row)] = i  # заполняем числами нумерацию в первом столбце
         ws['B' + str(row)] = usr.username_ru if usr.username_ru else usr.username  # заполняем имя пользователя во втором столбце
 
-        organizations_dct = data.get(usr.username)
-        if organizations_dct is None:
-            for symbol_column in ('D', 'E', 'F', 'G', 'H', 'I', 'N', 'O'):
-                ws[f"{symbol_column}{row}"] = 0
-        else:
-            for org in organizations_dct:
-                risk_assessment_dict = organizations_dct[org]
+        # по умолчанию нули во всех столбцах ведомств, затем — реальные значения
+        for high_col, low_col in ORG_COLUMNS.values():
+            ws[f'{high_col}{row}'] = 0
+            ws[f'{low_col}{row}'] = 0
 
-                height_count = risk_assessment_dict.get('Критическая', 0) + risk_assessment_dict.get('Высокая', 0)
-                low_count = risk_assessment_dict.get('Средняя', 0) + risk_assessment_dict.get('Низкая', 0)
-
-                if org == 'FIN':
-                    ws[f'D{row}'] = height_count
-                    ws[f'E{row}'] = low_count
-                elif org == 'GTS':
-                    ws[f'F{row}'] = height_count
-                    ws[f'G{row}'] = low_count
-                elif org == 'GNS':
-                    ws[f'H{row}'] = height_count
-                    ws[f'I{row}'] = low_count
-                elif org =='ADM':
-                    ws[f'N{row}'] = height_count
-                    ws[f'O{row}'] = low_count
+        for org, risk_assessment_dict in (data.get(usr.username) or {}).items():
+            if org not in ORG_COLUMNS:
+                continue
+            high_col, low_col = ORG_COLUMNS[org]
+            ws[f'{high_col}{row}'] = (risk_assessment_dict.get('Критическая', 0)
+                                      + risk_assessment_dict.get('Высокая', 0))
+            ws[f'{low_col}{row}'] = (risk_assessment_dict.get('Средняя', 0)
+                                     + risk_assessment_dict.get('Низкая', 0))
 
     min_rows_count = 4
     if len(users) > 4:

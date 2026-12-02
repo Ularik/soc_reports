@@ -92,7 +92,7 @@
 
   </nav>
 
-  <div class="container">
+  <div class="{% block container_class %}container-fluid px-3 px-xxl-5{% endblock %}" style="max-width: 1920px;">
     {% block content %}{% endblock %}
   </div>
 
