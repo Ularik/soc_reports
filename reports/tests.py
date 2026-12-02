@@ -1,8 +1,10 @@
-from datetime import datetime
+from datetime import datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from django.test import SimpleTestCase
+from django.contrib.auth import get_user_model
+from django.test import SimpleTestCase, TestCase
+from django.utils import timezone
 from django.urls import reverse
 
 from .models import Report
@@ -86,8 +88,41 @@ class AnalyticsPeriodTests(SimpleTestCase):
 class LoginRequiredTests(SimpleTestCase):
     def test_anonymous_user_is_redirected_to_login(self):
         for name in ('reports:report_list', 'reports:report_analytics', 'reports:attack_risc',
-                     'reports:report_monthly', 'reports:report_monthly_export'):
+                     'reports:report_monthly', 'reports:report_monthly_export', 'reports:same_ip_today'):
             response = self.client.get(reverse(name))
 
             self.assertEqual(response.status_code, 302, name)
             self.assertTrue(response['Location'].startswith('/user/login/'), name)
+
+
+class SameIpTodayTests(TestCase):
+    def setUp(self):
+        self.user = get_user_model().objects.create_user(username='analyst', password='x')
+        self.client.force_login(self.user)
+        self.url = reverse('reports:same_ip_today')
+
+    def _report(self, source_ip, created=None):
+        report = Report.objects.create(
+            user=self.user, detection_date=timezone.now(), source_ip=source_ip,
+            destination_ip='10.0.0.1', detection_tool='WAF', short_description='x',
+            attack_type='SQLi',
+        )
+        if created:
+            Report.objects.filter(pk=report.pk).update(created_date=created)
+        return report
+
+    def test_returns_only_todays_reports_with_same_ip(self):
+        today = self._report('1.2.3.4')
+        self._report('1.2.3.4', created=timezone.now() - timedelta(days=1))
+        self._report('5.6.7.8')
+
+        response = self.client.get(self.url, {'ip': '1.2.3.4'})
+
+        self.assertEqual(response.status_code, 200)
+        reports = response.json()['reports']
+        self.assertEqual([r['id'] for r in reports], [today.pk])
+        self.assertEqual(reports[0]['attack_type'], 'SQLi')
+
+    def test_invalid_ip_returns_400(self):
+        response = self.client.get(self.url, {'ip': 'not-an-ip'})
+        self.assertEqual(response.status_code, 400)

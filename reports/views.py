@@ -1,4 +1,5 @@
 import base64
+import ipaddress
 import json
 import logging
 from datetime import datetime
@@ -10,7 +11,8 @@ from django.db.models import Count
 from django.forms.models import model_to_dict
 from django.http import FileResponse, HttpResponse, HttpResponseBadRequest, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
-from django.urls import reverse_lazy
+from django.urls import reverse, reverse_lazy
+from django.utils import timezone
 from django.utils.text import get_valid_filename
 from django.views import View
 from django.views.generic import DetailView, ListView, TemplateView
@@ -59,6 +61,36 @@ def report_create_view(request):
         'pattern': json.dumps(patterns, ensure_ascii=False),
         'form': form,
     })
+
+
+@login_required
+def reports_by_source_ip_today(request):
+    """Отчёты, созданные сегодня с тем же source_ip — для проверки дублей при создании отчёта."""
+    ip = request.GET.get('ip', '').strip()
+    try:
+        ip = str(ipaddress.ip_address(ip))
+    except ValueError:
+        return HttpResponseBadRequest('Некорректный IP-адрес')
+
+    reports = (
+        Report.objects
+        .filter(source_ip=ip, created_date__date=timezone.localdate())
+        .select_related('user', 'organization')
+        .order_by('-created_date')
+    )
+    data = [{
+        'id': r.pk,
+        'url': reverse('reports:report_detail', args=[r.pk]),
+        'created_date': timezone.localtime(r.created_date).strftime('%H:%M'),
+        'detection_date': timezone.localtime(r.detection_date).strftime('%d.%m.%Y %H:%M'),
+        'user': str(r.user) if r.user else '',
+        'organization': str(r.organization) if r.organization else '',
+        'attack_type': r.attack_type or '',
+        'destination_ip': r.destination_ip,
+        'detection_tool': r.detection_tool,
+        'risk_assessment': r.risk_assessment,
+    } for r in reports]
+    return JsonResponse({'ip': ip, 'reports': data})
 
 
 class ReportDownloadView(LoginRequiredMixin, View):

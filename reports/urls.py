@@ -3,12 +3,13 @@ from django.views.generic import RedirectView
 
 from .views import (report_create_view, get_attack_types_for_chart, ReportListView, ReportDetailView, MonthlyReportView, \
     export_monthly_reports, ReportDownloadView, get_static_analytic_file, analytics_view, get_risk_assessments_reports,
-                    get_countries_attacks, get_departments, get_ip_count)
+                    get_countries_attacks, get_departments, get_ip_count, reports_by_source_ip_today)
 
 app_name = 'reports'   # опционально, но удобно для именованных маршрутов
 
 urlpatterns = [
     path('',       report_create_view, name='report_new'),
+    path('same-ip-today/', reports_by_source_ip_today, name='same_ip_today'),
     path('list/',      ReportListView.as_view(),   name='report_list'),
     path('<int:pk>/',  ReportDetailView.as_view(), name='report_detail'),
     path('get_departments/', get_departments, name='departments'),
