@@ -218,3 +218,9 @@ LOGIN_URL = '/user/login/'
 CERT_GOV_API_URL = os.environ.get('CERT_GOV_API_URL', '')
 CERT_GOV_USERNAME = os.environ.get('CERT_GOV_USERNAME', '')
 CERT_GOV_PASSWORD = os.environ.get('CERT_GOV_PASSWORD', '')
+
+# «Единая база киберугроз»: при создании отчёта IP источника отправляется в black-list-ip
+# (пустой URL отключает отправку)
+DATABASE_GOV_API_URL = os.environ.get('DATABASE_GOV_API_URL', '')
+DATABASE_GOV_USERNAME = os.environ.get('DATABASE_GOV_USERNAME', '')
+DATABASE_GOV_PASSWORD = os.environ.get('DATABASE_GOV_PASSWORD', '')

@@ -3,13 +3,15 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
-from django.test import SimpleTestCase, TestCase
+import requests
+from django.test import SimpleTestCase, TestCase, override_settings
 from django.utils import timezone
 from django.urls import reverse
 
 from .models import Organization, Report
 from .forms import ReportsForm
 from .services import analytics
+from .services.database_gov import send_black_list_ip
 from .services.pdf import build_report_pdf
 
 
@@ -180,3 +182,45 @@ class StatReportXlsxTests(TestCase):
         self.assertEqual(ws[f'B{row}'].value, user.username)
         self.assertEqual([ws[f'{c}{row}'].value for c in 'DEFGHIJKLMNO'],
                          [0, 0, 0, 0, 0, 0, 3, 3, 0, 4, 5, 0])
+
+
+@override_settings(DATABASE_GOV_API_URL='http://db.example/', DATABASE_GOV_USERNAME='u@example.com',
+                   DATABASE_GOV_PASSWORD='p')
+class SendBlackListIpTests(TestCase):
+    def _report(self, country='Russia'):
+        return SimpleNamespace(
+            pk=1, source_ip='10.0.0.1', country=country,
+            detection_date=timezone.make_aware(datetime(2026, 12, 1, 10, 30)),
+        )
+
+    @patch('reports.services.database_gov.requests.post')
+    def test_gets_token_and_posts_ip(self, post):
+        post.return_value.json.return_value = {'access': 'tok'}
+
+        self.assertTrue(send_black_list_ip(self._report()))
+
+        login_call, ip_call = post.call_args_list
+        self.assertEqual(login_call.args[0], 'http://db.example/api/token/pair')
+        self.assertEqual(login_call.kwargs['json'], {'email': 'u@example.com', 'password': 'p'})
+        self.assertEqual(ip_call.args[0], 'http://db.example/api/cti/black-list-ip')
+        self.assertEqual(ip_call.kwargs['headers'], {'Authorization': 'Bearer tok'})
+        body = ip_call.kwargs['json']
+        self.assertEqual(body['ip_source'], '10.0.0.1')
+        self.assertEqual(body['country_source'], 'Russia')
+        self.assertTrue(body['attack_date'].startswith('2026-12-01T10:30:00'))
+
+    @patch('reports.services.database_gov.requests.post')
+    def test_report_without_country_is_not_sent(self, post):
+        self.assertFalse(send_black_list_ip(self._report(country='')))
+        post.assert_not_called()
+
+    @patch('reports.services.database_gov.requests.post')
+    def test_request_errors_are_not_raised(self, post):
+        post.side_effect = requests.ConnectionError('down')
+        self.assertFalse(send_black_list_ip(self._report()))
+
+    @override_settings(DATABASE_GOV_API_URL='')
+    @patch('reports.services.database_gov.requests.post')
+    def test_empty_url_disables_sending(self, post):
+        self.assertFalse(send_black_list_ip(self._report()))
+        post.assert_not_called()
