@@ -282,11 +282,17 @@ class SendReportCtiTests(TestCase):
                                         'База сигнатур: уже были в базе, записи обновлены: CVE-2021-41773'))
 
     @patch('reports.services.database_gov.requests.post')
-    def test_without_cve_sends_payload_only(self, post):
+    def test_without_cve_nothing_is_sent(self, post):
         _ok(post)
-        [notice] = send_report_cti(self._report(cve=None))
-        self.assertEqual(notice.level, messages.SUCCESS)
-        self.assertEqual(self._cti_bodies(post)[0]['cve'], None)
+        self.assertEqual(send_report_cti(self._report(cve=None)), [])
+        self.assertEqual(send_report_cti(self._report(cve='  ')), [])
+        post.assert_not_called()
+
+    @patch('reports.services.database_gov.requests.post')
+    def test_only_invalid_cves_nothing_is_sent(self, post):
+        [warning] = send_report_cti(self._report(cve='CVE-21-1'))
+        self.assertEqual(warning.level, messages.WARNING)
+        post.assert_not_called()
 
     @patch('reports.services.database_gov.requests.post')
     def test_invalid_cve_is_skipped_with_warning(self, post):
@@ -298,9 +304,7 @@ class SendReportCtiTests(TestCase):
         self.assertEqual([b['cve'] for b in self._cti_bodies(post)], ['CVE-2021-41773'])
 
     @patch('reports.services.database_gov.requests.post')
-    def test_nothing_to_send(self, post):
-        [info] = send_report_cti(self._report(cve='', data_or_payload=' '))
-        self.assertEqual(info.level, messages.INFO)
+    def test_missing_required_fields(self, post):
         [warning] = send_report_cti(self._report(response_actions=''))
         self.assertEqual(warning.level, messages.WARNING)
         post.assert_not_called()

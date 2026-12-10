@@ -142,32 +142,32 @@ def send_report_cti(report):
     """Создаёт записи threat-list по отчёту: по одной на каждую CVE отчёта.
 
     Сигнатура — весь payload отчёта, описание и меры реагирования — краткое описание
-    и реагирование из отчёта. Если CVE нет, но есть payload, создаётся одна запись без CVE.
+    и реагирование из отчёта. Если CVE в отчёте нет, ничего не отправляется.
     Ошибки не пробрасываются: создание отчёта не должно зависеть от доступности сервиса.
-    Возвращает список уведомлений для пользователя (пустой, если интеграция отключена).
+    Возвращает список уведомлений для пользователя (пустой, если отправлять нечего).
     """
+    cves = split_cves(report.cve)
+    if not cves:
+        logger.info('В отчёте %s нет CVE — в базу сигнатур ничего не отправлено', report.pk)
+        return []
     if not _base_url():
         logger.info('DATABASE_GOV_API_URL не задан, CVE отчёта %s не отправлены', report.pk)
         return []
 
     notices = []
-    cves = split_cves(report.cve)
     invalid = [cve for cve in cves if not CVE_RE.match(cve)]
     if invalid:
         logger.warning('Отчёт %s: CVE неверного формата пропущены: %s', report.pk, ', '.join(invalid))
         notices.append(Notice(messages.WARNING, 'База сигнатур: пропущены CVE неверного формата '
                                                 f'(ожидается CVE-ГГГГ-NNNN): {", ".join(invalid)}'))
         cves = [cve for cve in cves if cve not in invalid]
+        if not cves:
+            return notices
 
     signature = (report.data_or_payload or '').strip() or None
     description = (report.short_description or '').strip()
     response_measures = (report.response_actions or '').strip()
 
-    if not cves and not signature:
-        logger.info('В отчёте %s нет ни CVE, ни payload — в базу киберугроз ничего не отправлено', report.pk)
-        if invalid:
-            return notices
-        return [Notice(messages.INFO, 'База сигнатур: в отчёте нет CVE и payload, запись не создана')]
     if not description or not response_measures:
         # оба поля в сервисе обязательны
         logger.warning('В отчёте %s не заполнено краткое описание или реагирование, CVE не отправлены',
@@ -177,18 +177,17 @@ def send_report_cti(report):
         return notices
 
     created, updated = [], []
-    for cve in cves or [None]:
-        name = cve or 'сигнатура без CVE'
+    for cve in cves:
         try:
             (created if _post('/api/cti/threat-list', {
                 'cve': cve,
                 'signature': signature,
                 'description': description,
                 'response_measures': response_measures,
-            }) else updated).append(name)
+            }) else updated).append(cve)
         except DatabaseGovError as err:
-            logger.error('Не удалось отправить CVE %s отчёта %s в базу киберугроз: %s', name, report.pk, err)
-            notices.append(Notice(messages.ERROR, f'База сигнатур: не удалось отправить {name}: {err}'))
+            logger.error('Не удалось отправить CVE %s отчёта %s в базу киберугроз: %s', cve, report.pk, err)
+            notices.append(Notice(messages.ERROR, f'База сигнатур: не удалось отправить {cve}: {err}'))
 
     logger.info('Отчёт %s: в базе киберугроз созданы записи CVE: %s; обновлены: %s',
                 report.pk, created or '-', updated or '-')

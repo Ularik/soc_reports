@@ -26,6 +26,35 @@
       padding: 0.5rem;
     }
 
+    /* Flash-уведомления: компактные, в два столбца справа */
+    .flash-messages {
+      z-index: 2000;
+      display: grid;
+      grid-template-columns: repeat(2, 260px);
+      gap: 0.5rem;
+      align-items: start;
+      direction: rtl; /* первое уведомление — в правом столбце */
+    }
+
+    .flash-messages .alert {
+      direction: ltr;
+      font-size: 0.85rem;
+      padding: 0.5rem 2.25rem 0.5rem 0.75rem;
+      overflow-wrap: anywhere;
+    }
+
+    .flash-messages .alert .btn-close {
+      padding: 0.7rem 0.75rem;
+      font-size: 0.7rem;
+    }
+
+    @media (max-width: 575.98px) {
+      .flash-messages {
+        grid-template-columns: minmax(0, 1fr);
+        left: 0;
+      }
+    }
+
     .enter-link {
       color: white;
       display: inline-block;
@@ -37,9 +66,9 @@
 <body>
   <!-- Flash-уведомления -->
   {% if messages %}
-    <div class="position-fixed top-0 end-0 p-3" style="z-index:2000;">
+    <div class="flash-messages position-fixed top-0 end-0 p-3">
       {% for message in messages %}
-        <div class="alert alert-{% if message.tags == 'error' %}danger{% else %}{{ message.tags }}{% endif %} alert-dismissible fade show" role="alert">
+        <div class="alert alert-{% if message.tags == 'error' %}danger{% else %}{{ message.tags }}{% endif %} alert-dismissible fade show m-0" role="alert">
           {{ message }}
           <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Закрыть"></button>
         </div>
