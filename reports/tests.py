@@ -2,6 +2,7 @@ from datetime import datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import patch
 
+from django.contrib import messages
 from django.contrib.auth import get_user_model
 import requests
 from django.test import SimpleTestCase, TestCase, override_settings
@@ -11,7 +12,7 @@ from django.urls import reverse
 from .models import Organization, Report
 from .forms import ReportsForm
 from .services import analytics
-from .services.database_gov import send_black_list_ip
+from .services.database_gov import Notice, send_black_list_ip, send_report_cti, split_cves
 from .services.pdf import build_report_pdf
 
 
@@ -184,6 +185,12 @@ class StatReportXlsxTests(TestCase):
                          [0, 0, 0, 0, 0, 0, 3, 3, 0, 4, 5, 0])
 
 
+def _ok(post, status_code=201):
+    """Ответ сервиса: токен при логине, status_code — у ручки создания."""
+    post.return_value.json.return_value = {'access': 'tok'}
+    post.return_value.status_code = status_code
+
+
 @override_settings(DATABASE_GOV_API_URL='http://db.example/', DATABASE_GOV_USERNAME='u@example.com',
                    DATABASE_GOV_PASSWORD='p')
 class SendBlackListIpTests(TestCase):
@@ -195,9 +202,10 @@ class SendBlackListIpTests(TestCase):
 
     @patch('reports.services.database_gov.requests.post')
     def test_gets_token_and_posts_ip(self, post):
-        post.return_value.json.return_value = {'access': 'tok'}
+        _ok(post)
 
-        self.assertTrue(send_black_list_ip(self._report()))
+        self.assertEqual(send_black_list_ip(self._report()),
+                         [Notice(messages.SUCCESS, 'База IP: IP 10.0.0.1 добавлен')])
 
         login_call, ip_call = post.call_args_list
         self.assertEqual(login_call.args[0], 'http://db.example/api/token/pair')
@@ -210,17 +218,133 @@ class SendBlackListIpTests(TestCase):
         self.assertTrue(body['attack_date'].startswith('2026-12-01T10:30:00'))
 
     @patch('reports.services.database_gov.requests.post')
+    def test_existing_ip_is_reported_as_updated(self, post):
+        _ok(post, status_code=200)
+        [notice] = send_black_list_ip(self._report())
+        self.assertEqual(notice.level, messages.SUCCESS)
+        self.assertIn('обновлена', notice.text)
+
+    @patch('reports.services.database_gov.requests.post')
     def test_report_without_country_is_not_sent(self, post):
-        self.assertFalse(send_black_list_ip(self._report(country='')))
+        [notice] = send_black_list_ip(self._report(country=''))
+        self.assertEqual(notice.level, messages.WARNING)
         post.assert_not_called()
 
     @patch('reports.services.database_gov.requests.post')
     def test_request_errors_are_not_raised(self, post):
         post.side_effect = requests.ConnectionError('down')
-        self.assertFalse(send_black_list_ip(self._report()))
+        self.assertEqual(send_black_list_ip(self._report()),
+                         [Notice(messages.ERROR, 'База IP: не удалось отправить IP 10.0.0.1: сервис недоступен')])
 
     @override_settings(DATABASE_GOV_API_URL='')
     @patch('reports.services.database_gov.requests.post')
     def test_empty_url_disables_sending(self, post):
-        self.assertFalse(send_black_list_ip(self._report()))
+        self.assertEqual(send_black_list_ip(self._report()), [])
         post.assert_not_called()
+
+
+@override_settings(DATABASE_GOV_API_URL='http://db.example', DATABASE_GOV_USERNAME='u@example.com',
+                   DATABASE_GOV_PASSWORD='p')
+class SendReportCtiTests(TestCase):
+    def _report(self, **kwargs):
+        fields = dict(pk=1, cve='CVE-2021-41773, cve-2021-42013', data_or_payload='  GET /cgi-bin/.%2e/  ',
+                      short_description='desc', response_actions='block')
+        fields.update(kwargs)
+        return SimpleNamespace(**fields)
+
+    def _cti_bodies(self, post):
+        return [c.kwargs['json'] for c in post.call_args_list if c.args[0].endswith('/api/cti/threat-list')]
+
+    def test_split_cves(self):
+        self.assertEqual(split_cves(' cve-2021-1234, CVE-2021-1234;CVE-2022-5678 '),
+                         ['CVE-2021-1234', 'CVE-2022-5678'])
+        self.assertEqual(split_cves(None), [])
+
+    @patch('reports.services.database_gov.requests.post')
+    def test_one_record_per_cve_with_payload_as_signature(self, post):
+        _ok(post)
+
+        self.assertEqual(send_report_cti(self._report()), [
+            Notice(messages.SUCCESS, 'База сигнатур: созданы записи: CVE-2021-41773, CVE-2021-42013'),
+        ])
+        self.assertEqual(self._cti_bodies(post), [
+            {'cve': 'CVE-2021-41773', 'signature': 'GET /cgi-bin/.%2e/',
+             'description': 'desc', 'response_measures': 'block'},
+            {'cve': 'CVE-2021-42013', 'signature': 'GET /cgi-bin/.%2e/',
+             'description': 'desc', 'response_measures': 'block'},
+        ])
+
+    @patch('reports.services.database_gov.requests.post')
+    def test_existing_records_are_reported_as_updated(self, post):
+        _ok(post, status_code=200)
+        [notice] = send_report_cti(self._report(cve='CVE-2021-41773'))
+        self.assertEqual(notice, Notice(messages.SUCCESS,
+                                        'База сигнатур: уже были в базе, записи обновлены: CVE-2021-41773'))
+
+    @patch('reports.services.database_gov.requests.post')
+    def test_without_cve_sends_payload_only(self, post):
+        _ok(post)
+        [notice] = send_report_cti(self._report(cve=None))
+        self.assertEqual(notice.level, messages.SUCCESS)
+        self.assertEqual(self._cti_bodies(post)[0]['cve'], None)
+
+    @patch('reports.services.database_gov.requests.post')
+    def test_invalid_cve_is_skipped_with_warning(self, post):
+        _ok(post)
+        warning, success = send_report_cti(self._report(cve='CVE-21-1, CVE-2021-41773'))
+        self.assertEqual(warning.level, messages.WARNING)
+        self.assertIn('CVE-21-1', warning.text)
+        self.assertEqual(success.level, messages.SUCCESS)
+        self.assertEqual([b['cve'] for b in self._cti_bodies(post)], ['CVE-2021-41773'])
+
+    @patch('reports.services.database_gov.requests.post')
+    def test_nothing_to_send(self, post):
+        [info] = send_report_cti(self._report(cve='', data_or_payload=' '))
+        self.assertEqual(info.level, messages.INFO)
+        [warning] = send_report_cti(self._report(response_actions=''))
+        self.assertEqual(warning.level, messages.WARNING)
+        post.assert_not_called()
+
+    @patch('reports.services.database_gov.requests.post')
+    def test_validation_error_text_is_readable(self, post):
+        error = requests.HTTPError(response=SimpleNamespace(
+            status_code=422, text='', json=lambda: {'detail': {'signature': ['Слишком длинно']}}))
+        post.return_value.json.return_value = {'access': 'tok'}
+        post.return_value.raise_for_status.side_effect = [None, error]
+
+        [notice] = send_report_cti(self._report(cve='CVE-2021-41773'))
+
+        self.assertEqual(notice, Notice(
+            messages.ERROR, 'База сигнатур: не удалось отправить CVE-2021-41773: HTTP 422: signature: Слишком длинно'))
+
+    @patch('reports.services.database_gov.requests.post')
+    def test_request_errors_are_not_raised(self, post):
+        post.side_effect = requests.ConnectionError('down')
+        notices = send_report_cti(self._report())
+        self.assertEqual([n.level for n in notices], [messages.ERROR, messages.ERROR])
+
+
+class ReportCreateSendsToDatabaseGovTests(TestCase):
+    @patch('reports.views.send_report_cti')
+    @patch('reports.views.send_black_list_ip')
+    def test_report_creation_sends_ip_and_cve_and_shows_notices(self, send_ip, send_cti):
+        send_ip.return_value = [Notice(messages.SUCCESS, 'База IP: IP 1.2.3.4 добавлен')]
+        send_cti.return_value = [Notice(messages.ERROR, 'База сигнатур: не удалось отправить CVE-2021-41773')]
+        user = get_user_model().objects.create_user(username='analyst', password='x')
+        self.client.force_login(user)
+        response = self.client.post(reverse('reports:report_new'), {
+            'detection_date': '2026/12/01', 'country': 'Russia', 'source_ip': '1.2.3.4',
+            'destination_ip': '10.0.0.1', 'detection_tool': 'IPS', 'short_description': 'desc',
+            'risk_assessment': 'Низкая', 'cve': 'CVE-2021-41773', 'data_or_payload': 'sig',
+            'response_actions': 'block',
+        }, follow=True)
+
+        report = Report.objects.get()
+        send_ip.assert_called_once_with(report)
+        send_cti.assert_called_once_with(report)
+        self.assertEqual(
+            [(m.level, m.message) for m in response.context['messages']],
+            [(messages.SUCCESS, 'Отчет отправлен'),
+             (messages.SUCCESS, 'База IP: IP 1.2.3.4 добавлен'),
+             (messages.ERROR, 'База сигнатур: не удалось отправить CVE-2021-41773')],
+        )

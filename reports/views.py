@@ -22,7 +22,7 @@ from .forms import ReportsForm
 from .models import Organization, Pattern, Report, RISK_LEVELS
 from .services import analytics
 from .services.cert_gov import send_report_pdf
-from .services.database_gov import send_black_list_ip
+from .services.database_gov import send_black_list_ip, send_report_cti
 from .services.monthly import build_monthly_rows
 from .services.pdf import build_report_pdf
 from .services.stat_report import create_stat_report
@@ -42,9 +42,10 @@ def report_create_view(request):
             report = form.save(commit=False)
             report.user = request.user
             report.save()
-            send_black_list_ip(report)
 
             messages.success(request, 'Отчет отправлен')
+            for notice in send_black_list_ip(report) + send_report_cti(report):
+                messages.add_message(request, notice.level, notice.text)
             # ?download запускает скачивание PDF на странице формы
             return redirect(f"{reverse_lazy('reports:report_new')}?download={report.pk}")
 
