@@ -6,6 +6,7 @@ CVE — по паре CVE + сигнатура), поэтому повторна
 import logging
 import re
 from typing import NamedTuple
+from zoneinfo import ZoneInfo
 
 import requests
 from django.conf import settings
@@ -15,6 +16,8 @@ from django.utils import timezone
 logger = logging.getLogger('reports')
 
 TIMEOUT = 10
+# сервис принимает даты по Бишкеку без указания пояса
+SERVICE_TZ = ZoneInfo('Asia/Bishkek')
 CVE_RE = re.compile(r'^CVE-\d{4}-\d{4,}$')
 
 
@@ -105,6 +108,14 @@ def split_cves(value):
     return result
 
 
+def format_attack_date(value):
+    """datetime -> 'YYYY-MM-DDTHH:MM:SS' по Бишкеку (UTC+6), как требует схема BlackListIPIn:
+    без часового пояса и долей секунды."""
+    if timezone.is_aware(value):
+        value = timezone.localtime(value, SERVICE_TZ)
+    return value.replace(microsecond=0, tzinfo=None).isoformat()
+
+
 def send_black_list_ip(report):
     """Отправляет IP источника угрозы в black-list-ip.
 
@@ -116,7 +127,8 @@ def send_black_list_ip(report):
         return []
 
     ip = report.source_ip
-    if not report.country:
+    country = (report.country or '').strip()
+    if not country:
         # country_source в сервисе обязателен
         logger.warning('У отчёта %s не указана страна, IP %s не отправлен в базу киберугроз', report.pk, ip)
         return [Notice(messages.WARNING, f'База IP: IP {ip} не отправлен — не указана страна')]
@@ -124,8 +136,8 @@ def send_black_list_ip(report):
     try:
         created = _post('/api/cti/black-list-ip', {
             'ip_source': ip,
-            'country_source': report.country[:50],
-            'attack_date': timezone.localtime(report.detection_date).isoformat(),
+            'country_source': country[:50],
+            'attack_date': format_attack_date(report.detection_date),
         })
     except DatabaseGovError as err:
         logger.error('Не удалось отправить IP отчёта %s в базу киберугроз: %s', report.pk, err)

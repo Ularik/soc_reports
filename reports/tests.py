@@ -1,4 +1,4 @@
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone as dt_timezone
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -215,7 +215,8 @@ class SendBlackListIpTests(TestCase):
     def _report(self, country='Russia'):
         return SimpleNamespace(
             pk=1, source_ip='10.0.0.1', country=country,
-            detection_date=timezone.make_aware(datetime(2026, 12, 1, 10, 30)),
+            # 04:30:15.123 UTC = 10:30:15 по Бишкеку
+            detection_date=datetime(2026, 12, 1, 4, 30, 15, 123000, tzinfo=dt_timezone.utc),
         )
 
     @patch('reports.services.database_gov.requests.post')
@@ -230,10 +231,12 @@ class SendBlackListIpTests(TestCase):
         self.assertEqual(login_call.kwargs['json'], {'email': 'u@example.com', 'password': 'p'})
         self.assertEqual(ip_call.args[0], 'http://db.example/api/cti/black-list-ip')
         self.assertEqual(ip_call.kwargs['headers'], {'Authorization': 'Bearer tok'})
-        body = ip_call.kwargs['json']
-        self.assertEqual(body['ip_source'], '10.0.0.1')
-        self.assertEqual(body['country_source'], 'Russia')
-        self.assertTrue(body['attack_date'].startswith('2026-12-01T10:30:00'))
+        # формат по схеме BlackListIPIn: время Бишкека, без пояса и долей секунды
+        self.assertEqual(ip_call.kwargs['json'], {
+            'ip_source': '10.0.0.1',
+            'country_source': 'Russia',
+            'attack_date': '2026-12-01T10:30:15',
+        })
 
     @patch('reports.services.database_gov.requests.post')
     def test_existing_ip_is_reported_as_updated(self, post):
@@ -244,9 +247,16 @@ class SendBlackListIpTests(TestCase):
 
     @patch('reports.services.database_gov.requests.post')
     def test_report_without_country_is_not_sent(self, post):
-        [notice] = send_black_list_ip(self._report(country=''))
-        self.assertEqual(notice.level, messages.WARNING)
+        for country in ('', '   ', None):
+            [notice] = send_black_list_ip(self._report(country=country))
+            self.assertEqual(notice.level, messages.WARNING)
         post.assert_not_called()
+
+    @patch('reports.services.database_gov.requests.post')
+    def test_country_is_trimmed_to_schema_limit(self, post):
+        _ok(post)
+        send_black_list_ip(self._report(country='  ' + 'x' * 60 + ' '))
+        self.assertEqual(post.call_args.kwargs['json']['country_source'], 'x' * 50)
 
     @patch('reports.services.database_gov.requests.post')
     def test_request_errors_are_not_raised(self, post):
