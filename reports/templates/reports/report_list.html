@@ -13,13 +13,13 @@
   <table>
     <thead>
       <tr>
-        <th>Дата</th><th>Тип угрозы</th><th>Источник</th><th>Назначение</th>
+        <th>Дата и время</th><th>Тип угрозы</th><th>Источник</th><th>Назначение</th>
       </tr>
     </thead>
     <tbody>
       {% for r in reports %}
         <tr>
-          <td>{{ r.detection_date }}</td>
+          <td>{{ r.detection_date|date:"Y/m/d H:i:s" }}</td>
           <td>
             <a href="{% url 'reports:report_detail' r.pk %}">
               {{ r.attack_type.name }}

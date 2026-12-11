@@ -67,6 +67,24 @@ class ReportPdfGenerationTests(SimpleTestCase):
         self.assertIn('detection_tool', form.errors)
         self.assertIn('short_description', form.errors)
 
+    def test_detection_date_accepts_date_with_time(self):
+        with patch('reports.forms.Pattern.objects.all', return_value=[]):
+            form = ReportsForm(data={'detection_date': '2026/12/11 08:44:25'})
+
+        form.is_valid()
+        self.assertNotIn('detection_date', form.errors)
+        self.assertEqual(
+            timezone.localtime(form.cleaned_data['detection_date']).replace(tzinfo=None),
+            datetime(2026, 12, 11, 8, 44, 25),
+        )
+
+    def test_detection_date_rejects_other_formats(self):
+        for value in ('2026/12/11', '2026/12/11 08:44', '11.12.2026 08:44:25'):
+            with self.subTest(value=value), patch('reports.forms.Pattern.objects.all', return_value=[]):
+                form = ReportsForm(data={'detection_date': value})
+                form.is_valid()
+                self.assertIn('detection_date', form.errors)
+
 
 class AnalyticsPeriodTests(SimpleTestCase):
     def test_date_only_end_covers_the_whole_day(self):
@@ -337,7 +355,7 @@ class ReportCreateSendsToDatabaseGovTests(TestCase):
         user = get_user_model().objects.create_user(username='analyst', password='x')
         self.client.force_login(user)
         response = self.client.post(reverse('reports:report_new'), {
-            'detection_date': '2026/12/01', 'country': 'Russia', 'source_ip': '1.2.3.4',
+            'detection_date': '2026/12/01 10:30:00', 'country': 'Russia', 'source_ip': '1.2.3.4',
             'destination_ip': '10.0.0.1', 'detection_tool': 'IPS', 'short_description': 'desc',
             'risk_assessment': 'Низкая', 'cve': 'CVE-2021-41773', 'data_or_payload': 'sig',
             'response_actions': 'block',

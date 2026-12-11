@@ -1,6 +1,6 @@
 {% extends 'base.html' %}
 {% block content %}
-  <h1>Детали отчета от {{ report.detection_date }}</h1>
+  <h1>Детали отчета от {{ report.detection_date|date:"Y/m/d H:i:s" }}</h1>
   <ul>
     <li><strong>Тип угрозы:</strong> {{ report.attack_type.name }} {% if report.attack_type.cve %}({{ report.attack_type.cve }}){% endif %}</li>
     <li><strong>Источник:</strong> {{ report.source_ip }}</li>

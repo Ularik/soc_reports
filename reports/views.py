@@ -85,7 +85,7 @@ def reports_by_source_ip_today(request):
         'id': r.pk,
         'url': reverse('reports:report_detail', args=[r.pk]),
         'created_date': timezone.localtime(r.created_date).strftime('%H:%M'),
-        'detection_date': timezone.localtime(r.detection_date).strftime('%d.%m.%Y %H:%M'),
+        'detection_date': timezone.localtime(r.detection_date).strftime('%Y/%m/%d %H:%M:%S'),
         'user': str(r.user) if r.user else '',
         'organization': str(r.organization) if r.organization else '',
         'attack_type': r.attack_type or '',

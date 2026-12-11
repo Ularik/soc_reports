@@ -2,6 +2,8 @@ from django import forms
 from .models import Report, Pattern
 from datetime import datetime
 
+DETECTION_DATE_FORMAT = '%Y/%m/%d %H:%M:%S'
+
 class ReportsForm(forms.ModelForm):
     class Meta:
         model = Report
@@ -19,14 +21,18 @@ class ReportsForm(forms.ModelForm):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        # Уменьшенный виджет для даты и времени
+        # Уменьшенный виджет для даты и времени, формат: 2026/12/11 08:44:25
         self.fields['detection_date'].widget = forms.DateTimeInput(
+            format=DETECTION_DATE_FORMAT,
             attrs={
-                # 'type': 'datetime-local',
                 'class': 'form-control form-control-sm',
+                'placeholder': 'ГГГГ/ММ/ДД чч:мм:сс',
             }
         )
-        self.fields['detection_date'].input_formats = ['%Y/%m/%d']
+        self.fields['detection_date'].input_formats = [DETECTION_DATE_FORMAT]
+        self.fields['detection_date'].error_messages['invalid'] = (
+            'Введите дату и время в формате ГГГГ/ММ/ДД чч:мм:сс, например 2026/12/11 08:44:25.'
+        )
         # Заполнение выпадающего списка
         self.fields['pattern'].widget.choices = [
             (str(p.pk), p.name) for p in Pattern.objects.all()

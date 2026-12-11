@@ -2,6 +2,7 @@ import os
 from io import BytesIO
 from xml.sax.saxutils import escape
 
+from django.utils import timezone
 from reportlab.lib import colors
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
@@ -55,9 +56,13 @@ def build_report_pdf(report):
     def row(label, value, multiline=False):
         return [_paragraph(label, cell), _paragraph(value, cell, multiline)]
 
+    detected_at = report.detection_date
+    if timezone.is_aware(detected_at):
+        detected_at = timezone.localtime(detected_at)
+
     data = [
         row("Поле", "Значение"),
-        row("Дата и время", report.detection_date.strftime('%Y-%m-%d')),
+        row("Дата и время", detected_at.strftime('%Y-%m-%d %H:%M:%S')),
         row("Тип угрозы", report.attack_type),
         row("Источник угрозы", report.source_ip),
         row("Адрес назначения", report.destination_ip),
