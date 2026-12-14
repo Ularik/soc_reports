@@ -27,7 +27,7 @@
 | API | django-ninja (также установлен djangorestframework, присутствует в `INSTALLED_APPS`) |
 | Front-end | Django-шаблоны, Bootstrap-классы, JS в `static/js/analytics/` |
 
-Часовой пояс `UTC`, `USE_TZ = True`, `LANGUAGE_CODE = 'en-us'`.
+Часовой пояс `Asia/Bishkek` (UTC+6; в БД — UTC), `USE_TZ = True`, `LANGUAGE_CODE = 'en-us'`.
 
 ## 3. Структура проекта
 
